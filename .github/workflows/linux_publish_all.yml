@@ -818,6 +818,11 @@ jobs:
               exit 1
             fi
 
+            # Keep Objo's original unsigned app archive out of the disk image.
+            while IFS= read -r -d '' app; do
+              rm -f -- "$app.tar.gz"
+            done < <(find "$payload" -type d -name '*.app' -prune -print0)
+
             dmg="$PWD/release/$name.dmg"
             hdiutil create -volname "$name" -srcfolder "$payload" -format UDZO "$dmg"
             codesign --sign "$APPLE_CERTIFICATE_NAME" --keychain "$APPLE_KEYCHAIN_PATH" --timestamp "$dmg"
