@@ -818,13 +818,26 @@ jobs:
               exit 1
             fi
 
-            # Keep Objo's original unsigned app archive out of the disk image.
+            # Stage only the signed app at the root of the disk image.
+            dmg_source="$(mktemp -d "$RUNNER_TEMP/objo-dmg.XXXXXX")"
+            app_bundle=""
             while IFS= read -r -d '' app; do
-              rm -f -- "$app.tar.gz"
+              if [[ -n "$app_bundle" ]]; then
+                echo "Expected one macOS app bundle in $archive, found multiple." >&2
+                exit 1
+              fi
+              app_bundle="$app"
             done < <(find "$payload" -type d -name '*.app' -prune -print0)
 
+            if [[ -z "$app_bundle" ]]; then
+              echo "No macOS app bundle found in $archive." >&2
+              exit 1
+            fi
+            mv "$app_bundle" "$dmg_source/"
+
             dmg="$PWD/release/$name.dmg"
-            hdiutil create -volname "$name" -srcfolder "$payload" -format UDZO "$dmg"
+            hdiutil create -volname "$name" -srcfolder "$dmg_source" -format UDZO "$dmg"
+            rm -rf "$dmg_source"
             codesign --sign "$APPLE_CERTIFICATE_NAME" --keychain "$APPLE_KEYCHAIN_PATH" --timestamp "$dmg"
             result="$(xcrun notarytool submit "$dmg" --wait --output-format json \
               --keychain-profile "$APPLE_NOTARY_PROFILE" --keychain "$APPLE_KEYCHAIN_PATH")"
