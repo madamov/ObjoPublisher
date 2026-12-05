@@ -763,6 +763,33 @@ jobs:
             payload="$(mktemp -d "$RUNNER_TEMP/objo-macos.XXXXXX")"
             tar -xzf "$archive" -C "$payload"
 
+            # Keep .NET lookup paths intact while sealing managed files as resources.
+            while IFS= read -r -d '' app; do
+              macos="$app/Contents/MacOS"
+              [[ -d "$macos" ]] || continue
+              compgen -G "$macos/*.runtimeconfig.json" > /dev/null || continue
+              resources="$app/Contents/Resources/ManagedRuntime"
+              while IFS= read -r -d '' item; do
+                [[ "$(file -b "$item")" != *Mach-O* ]] || continue
+                relative="${item#"$macos/"}"
+                destination="$resources/$relative"
+                mkdir -p "$(dirname "$destination")"
+                if [[ -e "$destination" || -L "$destination" ]]; then
+                  echo "Managed runtime resource already exists: $destination" >&2
+                  exit 1
+                fi
+                mv "$item" "$destination"
+
+                link="../Resources/ManagedRuntime/$relative"
+                parent="$relative"
+                while [[ "$parent" == */* ]]; do
+                  link="../$link"
+                  parent="${parent#*/}"
+                done
+                ln -s "$link" "$item"
+              done < <(find "$macos" -type f -print0)
+            done < <(find "$payload" -type d -name '*.app' -print0)
+
             # Sign Mach-O files and nested bundles before their containing app.
             signed=false
             while IFS= read -r -d '' item; do
@@ -771,12 +798,18 @@ jobs:
                   *.app|*.framework|*.xpc|*.appex) ;;
                   *) continue ;;
                 esac
-              elif [[ "$(file -b "$item")" != *Mach-O* ]]; then
-                continue
+              else
+                [[ "$(file -b "$item")" == *Mach-O* ]] || continue
+                directory="$(dirname "$item")"
+                if [[ "$directory" == *.app/Contents/MacOS ]]; then
+                  executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$directory/../Info.plist")"
+                  # Signing the app bundle signs its main executable.
+                  [[ "$item" != "$directory/$executable" ]] || continue
+                fi
               fi
               codesign --force --sign "$APPLE_CERTIFICATE_NAME" --keychain "$APPLE_KEYCHAIN_PATH" \
                 --options runtime --timestamp --preserve-metadata=entitlements "$item"
-              codesign --verify --strict "$item"
+              codesign --verify --deep --strict "$item"
               signed=true
             done < <(find "$payload" -depth \( -type f -o -type d \) -print0)
 
