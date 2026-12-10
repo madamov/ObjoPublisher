@@ -877,7 +877,7 @@ jobs:
             "$APPLE_KEYCHAIN_PATH" || true
 
   package-windows:
-    name: Sign and package Windows
+    name: Package Windows ZIP
     needs: publish-all
     if: needs.publish-all.outputs.windows != ''
     runs-on: windows-latest
@@ -910,9 +910,36 @@ jobs:
           }
           "PAYLOAD_DIRECTORY=$payloads" >> $env:GITHUB_ENV
 
+      - name: Check Azure signing configuration
+        id: windows-signing
+        shell: pwsh
+        env:
+          AZURE_TENANT_ID: ${{ secrets.azure-tenant-id }}
+          AZURE_CLIENT_ID: ${{ secrets.azure-client-id }}
+          AZURE_CLIENT_SECRET: ${{ secrets.azure-client-secret }}
+          AZURE_ENDPOINT: ${{ secrets.azure-endpoint }}
+          AZURE_ACCOUNT_NAME: ${{ secrets.azure-account-name }}
+          AZURE_CERTIFICATE_PROFILE_NAME: ${{ secrets.azure-certificate-profile-name }}
+        run: |
+          $required = @(
+            $env:AZURE_TENANT_ID, $env:AZURE_CLIENT_ID, $env:AZURE_CLIENT_SECRET,
+            $env:AZURE_ENDPOINT, $env:AZURE_ACCOUNT_NAME, $env:AZURE_CERTIFICATE_PROFILE_NAME
+          )
+          $enabled = $true
+          foreach ($value in $required) {
+            if ([string]::IsNullOrWhiteSpace($value)) {
+              $enabled = $false
+              break
+            }
+          }
+          "enabled=$($enabled.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+          if (-not $enabled) {
+            Write-Host 'Azure signing credentials are incomplete. The Windows ZIP will be unsigned.'
+          }
+
       - name: Azure Trusted Signing (with timestamp)
         id: sign-timestamped
-        if: ${{ env.AZURE_TIMESTAMP_URL != '' }}
+        if: ${{ steps.windows-signing.outputs.enabled == 'true' && env.AZURE_TIMESTAMP_URL != '' }}
         uses: azure/trusted-signing-action@v2
         env:
           AZURE_TIMESTAMP_URL: ${{ secrets.azure-timestamp-url }}
@@ -920,7 +947,7 @@ jobs:
           azure-tenant-id: ${{ secrets.azure-tenant-id }}
           azure-client-id: ${{ secrets.azure-client-id }}
           azure-client-secret: ${{ secrets.azure-client-secret }}
-          azure-correlation-id: ${{ inputs.azure-correlation-id }}
+          correlation-id: ${{ inputs.azure-correlation-id }}
 
           endpoint: ${{ secrets.azure-endpoint }}
           trusted-signing-account-name: ${{ secrets.azure-account-name }}
@@ -937,7 +964,7 @@ jobs:
 
       - name: Azure Trusted Signing
         id: sign
-        if: ${{ env.AZURE_TIMESTAMP_URL == '' }}
+        if: ${{ steps.windows-signing.outputs.enabled == 'true' && env.AZURE_TIMESTAMP_URL == '' }}
         uses: azure/trusted-signing-action@v2
         env:
           AZURE_TIMESTAMP_URL: ${{ secrets.azure-timestamp-url }}
@@ -945,7 +972,7 @@ jobs:
           azure-tenant-id: ${{ secrets.azure-tenant-id }}
           azure-client-id: ${{ secrets.azure-client-id }}
           azure-client-secret: ${{ secrets.azure-client-secret }}
-          azure-correlation-id: ${{ inputs.azure-correlation-id }}
+          correlation-id: ${{ inputs.azure-correlation-id }}
 
           endpoint: ${{ secrets.azure-endpoint }}
           trusted-signing-account-name: ${{ secrets.azure-account-name }}
@@ -957,14 +984,16 @@ jobs:
 
           file-digest: SHA256
 
-      - name: Zip signed Windows payloads
+      - name: Zip Windows payloads
         shell: pwsh
         env:
+          SIGNING_ENABLED: ${{ steps.windows-signing.outputs.enabled }}
           TIMESTAMPED_SIGNING_OUTCOME: ${{ steps.sign-timestamped.outcome }}
           SIGNING_OUTCOME: ${{ steps.sign.outcome }}
         run: |
           $ErrorActionPreference = 'Stop'
-          if ($env:TIMESTAMPED_SIGNING_OUTCOME -ne 'success' -and $env:SIGNING_OUTCOME -ne 'success') {
+          if ($env:SIGNING_ENABLED -eq 'true' -and
+              $env:TIMESTAMPED_SIGNING_OUTCOME -ne 'success' -and $env:SIGNING_OUTCOME -ne 'success') {
             throw 'Azure Trusted Signing did not complete successfully.'
           }
           $release = (New-Item -ItemType Directory -Path release).FullName
@@ -975,7 +1004,7 @@ jobs:
             )
           }
 
-      - name: Upload signed Windows archives
+      - name: Upload Windows ZIP archives
         id: upload
         uses: actions/upload-artifact@v7
         with:
