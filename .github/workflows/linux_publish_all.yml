@@ -621,7 +621,18 @@ jobs:
             fi
 
             mkdir -p "$release_dir/$platform"
-            tar -czf "$release_dir/$platform/$RELEASE_NAME-$rid.tar.gz" -C "$target_dir" .
+            release_archive="$release_dir/$platform/$RELEASE_NAME-$rid.tar.gz"
+            if [[ "$platform" == linux ]]; then
+              # Objo emits both the AppDir and its archive. Publish the archive directly.
+              mapfile -d '' appdir_archives < <(find "$target_dir" -type f -name "*-$rid.AppDir.tar.gz" -print0)
+              if (( ${#appdir_archives[@]} != 1 )); then
+                echo "Expected one AppDir archive for $rid, found ${#appdir_archives[@]}." >&2
+                exit 1
+              fi
+              cp -- "${appdir_archives[0]}" "$release_archive"
+            else
+              tar -czf "$release_archive" -C "$target_dir" .
+            fi
             rm -rf "$target_dir"
             echo "$platform=true" >> "$GITHUB_OUTPUT"
           done
