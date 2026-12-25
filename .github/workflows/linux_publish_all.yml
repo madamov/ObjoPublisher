@@ -641,6 +641,23 @@ jobs:
           path: ${{ steps.publish.outputs.directory }}/linux/*.tar.gz
           if-no-files-found: error
 
+      - name: Write Linux publish summary
+        if: steps.upload-linux.outcome == 'success'
+        shell: bash
+        env:
+          ARCHIVE_DIRECTORY: ${{ steps.publish.outputs.directory }}/linux
+          ARTIFACT_NAME: ${{ inputs.artifact-name-linux }}
+          ARTIFACT_URL: ${{ steps.upload-linux.outputs.artifact-url }}
+        run: |
+          {
+            printf '## Linux publish\n\n'
+            printf '[Download the Linux build artifact](%s)\n\n' "$ARTIFACT_URL"
+            printf 'Artifact: %s\n\n' "$ARTIFACT_NAME"
+            for archive in "$ARCHIVE_DIRECTORY"/*.tar.gz; do
+              printf -- '- %s\n' "${archive##*/}"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload macOS signing handoff
         id: upload-macos-handoff
         if: steps.publish.outputs.macos == 'true'
